@@ -1,0 +1,1278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Circadian-Aware School Alarm Scheduler</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://unpkg.com/alpinejs@3.13.3/dist/cdn.min.js" defer></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --primary: #6C5CE7;
+  --primary-light: #A29BFE;
+  --accent: #FD79A8;
+  --dark: #2D3436;
+  --surface: #1A1A2E;
+  --surface-light: #16213E;
+  --warm: #FFEAA7;
+  --cool: #74B9FF;
+  --success: #00B894;
+  --warning: #FDCB6E;
+}
+* { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+body { background: linear-gradient(135deg, #0F0C29 0%, #1A1A2E 50%, #24243E 100%); min-height: 100vh; }
+.glass { background: rgba(255,255,255,0.05); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,0.08); }
+.glass-strong { background: rgba(255,255,255,0.1); backdrop-filter: blur(30px); border: 1px solid rgba(255,255,255,0.12); }
+.glow { box-shadow: 0 0 30px rgba(108,92,231,0.3); }
+.glow-accent { box-shadow: 0 0 30px rgba(253,121,168,0.3); }
+.btn-primary { background: linear-gradient(135deg, #6C5CE7, #A29BFE); transition: all 0.3s; }
+.btn-primary:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(108,92,231,0.4); }
+.btn-accent { background: linear-gradient(135deg, #FD79A8, #E84393); transition: all 0.3s; }
+.btn-accent:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(253,121,168,0.4); }
+.phase-ring { 
+  width: 200px; height: 200px; border-radius: 50%;
+  background: conic-gradient(from 0deg, #FFEAA7 0deg, #FD79A8 90deg, #6C5CE7 180deg, #74B9FF 270deg, #FFEAA7 360deg);
+  position: relative;
+}
+.phase-ring::after {
+  content: ''; position: absolute; inset: 12px; border-radius: 50%;
+  background: #1A1A2E;
+}
+input[type="range"] {
+  -webkit-appearance: none; background: transparent; width: 100%;
+}
+input[type="range"]::-webkit-slider-track {
+  height: 8px; border-radius: 4px;
+  background: linear-gradient(90deg, #6C5CE7, #FD79A8);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 28px; height: 28px; border-radius: 50%;
+  background: white; margin-top: -10px; box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+}
+.tab-active { background: linear-gradient(135deg, #6C5CE7, #A29BFE); color: white; }
+.fade-in { animation: fadeIn 0.4s ease-out; }
+@keyframes fadeIn { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
+@keyframes pulse-glow { 0%,100% { box-shadow: 0 0 20px rgba(108,92,231,0.3); } 50% { box-shadow: 0 0 40px rgba(108,92,231,0.6); } }
+.pulse-glow { animation: pulse-glow 2s infinite; }
+.sleep-bar { transition: width 0.8s ease-out; }
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 2px; }
+.loader { border: 3px solid rgba(255,255,255,0.1); border-top: 3px solid #A29BFE; border-radius: 50%; width: 24px; height: 24px; animation: spin 0.8s linear infinite; display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.routine-card { transition: all 0.3s; }
+.routine-card:hover { transform: translateY(-3px); }
+</style>
+</head>
+<body class="text-white" x-data="app()" x-init="init()">
+
+<!-- Loading Overlay -->
+<div x-show="loading" x-transition class="fixed inset-0 z-50 flex items-center justify-center bg-black/80">
+  <div class="text-center">
+    <div class="loader mx-auto mb-4" style="width:48px;height:48px;border-width:4px;"></div>
+    <p class="text-purple-300 text-lg" x-text="loadingMsg">Analyzing your circadian rhythm...</p>
+  </div>
+</div>
+
+<!-- Header -->
+<header class="sticky top-0 z-40 glass-strong px-4 py-3">
+  <div class="max-w-lg mx-auto flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <span class="text-2xl">🌙</span>
+      <div>
+        <h1 class="text-lg font-bold bg-gradient-to-r from-purple-300 to-pink-300 bg-clip-text text-transparent">CircaSync</h1>
+        <p class="text-[10px] text-gray-400 -mt-0.5">Circadian School Scheduler</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <button @click="showStats=!showStats" class="p-2 rounded-xl glass text-sm" title="AI Stats">📊</button>
+      <button @click="resetApp()" class="p-2 rounded-xl glass text-sm" title="Reset">⚙️</button>
+    </div>
+  </div>
+</header>
+
+<!-- AI Stats Panel -->
+<div x-show="showStats" x-transition class="fixed inset-0 z-45 bg-black/60" @click="showStats=false">
+  <div class="absolute bottom-0 left-0 right-0 glass-strong rounded-t-3xl p-6 max-h-[60vh] overflow-y-auto" @click.stop>
+    <h3 class="text-lg font-bold mb-3">📊 AI Usage Stats</h3>
+    <div class="space-y-2 text-sm text-gray-300">
+      <p>Total AI Calls: <span class="text-white font-semibold" x-text="aiStats.totalCalls"></span></p>
+      <p>Total Input Tokens: <span class="text-white font-semibold" x-text="aiStats.totalInputTokens"></span></p>
+      <p>Total Output Tokens: <span class="text-white font-semibold" x-text="aiStats.totalOutputTokens"></span></p>
+      <p>Total AI Time: <span class="text-white font-semibold" x-text="(aiStats.totalTime/1000).toFixed(1)+'s'"></span></p>
+      <template x-for="(t,alias) in aiStats.aliasTimes" :key="alias">
+        <p><span x-text="alias"></span> time: <span class="text-white font-semibold" x-text="(t/1000).toFixed(1)+'s'"></span></p>
+      </template>
+    </div>
+  </div>
+</div>
+
+<!-- Navigation Tabs -->
+<nav class="sticky top-[52px] z-30 glass px-2 py-2" x-show="onboarded">
+  <div class="max-w-lg mx-auto flex gap-1 overflow-x-auto">
+    <template x-for="tab in tabs" :key="tab.id">
+      <button @click="currentTab=tab.id" 
+              :class="currentTab===tab.id ? 'tab-active' : 'text-gray-400 hover:text-white'"
+              class="flex-shrink-0 px-3 py-2 rounded-xl text-xs font-medium transition-all flex items-center gap-1 min-h-[44px]">
+        <span x-text="tab.icon"></span>
+        <span x-text="tab.label"></span>
+      </button>
+    </template>
+  </div>
+</nav>
+
+<main class="max-w-lg mx-auto px-4 pb-24">
+
+<!-- ONBOARDING -->
+<div x-show="!onboarded" class="fade-in">
+  
+  <!-- Step 1: Welcome -->
+  <div x-show="onboardStep===1" class="fade-in pt-8">
+    <div class="text-center mb-8">
+      <div class="text-6xl mb-4">🌙✨</div>
+      <h2 class="text-2xl font-bold mb-2">Welcome to CircaSync</h2>
+      <p class="text-gray-400 text-sm leading-relaxed">Your personal circadian rhythm optimizer for better sleep, smarter alarms, and evidence-based school schedules.</p>
+    </div>
+    <div class="space-y-3 mb-8">
+      <div class="glass rounded-2xl p-4 flex items-center gap-3">
+        <span class="text-2xl">🧬</span>
+        <div><p class="font-medium text-sm">Circadian Phase Modeling</p><p class="text-xs text-gray-400">AI maps your unique sleep clock</p></div>
+      </div>
+      <div class="glass rounded-2xl p-4 flex items-center gap-3">
+        <span class="text-2xl">💡</span>
+        <div><p class="font-medium text-sm">Light Therapy Scheduling</p><p class="text-xs text-gray-400">Timed light exposure to shift your rhythm</p></div>
+      </div>
+      <div class="glass rounded-2xl p-4 flex items-center gap-3">
+        <span class="text-2xl">🏫</span>
+        <div><p class="font-medium text-sm">School Policy Simulator</p><p class="text-xs text-gray-400">Model start-time impacts on student sleep</p></div>
+      </div>
+    </div>
+    <button @click="onboardStep=2" class="btn-primary w-full py-4 rounded-2xl font-semibold text-lg">
+      Get Started 🚀
+    </button>
+  </div>
+
+  <!-- Step 2: Role & Basic Info -->
+  <div x-show="onboardStep===2" class="fade-in pt-6">
+    <p class="text-xs text-purple-300 mb-1">Step 1 of 4</p>
+    <h2 class="text-xl font-bold mb-1">Who are you? 👋</h2>
+    <p class="text-gray-400 text-sm mb-6">This helps us personalize your experience.</p>
+    
+    <div class="space-y-3 mb-6">
+      <template x-for="role in [{id:'teen',icon:'🧑‍🎓',label:'I\'m a Teen',desc:'Track my sleep & get recommendations'},{id:'parent',icon:'👨‍👩‍👧',label:'I\'m a Parent',desc:'Help my teen sleep better'},{id:'admin',icon:'🏫',label:'School Administrator',desc:'Simulate schedule policies'}]" :key="role.id">
+        <button @click="profile.role=role.id" 
+                :class="profile.role===role.id ? 'border-purple-500 glow' : 'border-transparent'"
+                class="glass rounded-2xl p-4 flex items-center gap-3 w-full text-left border-2 transition-all min-h-[56px]">
+          <span class="text-2xl" x-text="role.icon"></span>
+          <div>
+            <p class="font-medium text-sm" x-text="role.label"></p>
+            <p class="text-xs text-gray-400" x-text="role.desc"></p>
+          </div>
+        </button>
+      </template>
+    </div>
+    
+    <div class="space-y-4 mb-6">
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Name</label>
+        <input x-model="profile.name" type="text" placeholder="e.g., Alex" 
+               class="w-full glass rounded-xl px-4 py-3 text-white placeholder-gray-500 outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Age</label>
+        <input x-model.number="profile.age" type="number" min="10" max="80" placeholder="e.g., 15" 
+               class="w-full glass rounded-xl px-4 py-3 text-white placeholder-gray-500 outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Time Zone</label>
+        <select x-model="profile.timezone" class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500 bg-transparent">
+          <option value="America/New_York" class="bg-gray-800">Eastern (ET)</option>
+          <option value="America/Chicago" class="bg-gray-800">Central (CT)</option>
+          <option value="America/Denver" class="bg-gray-800">Mountain (MT)</option>
+          <option value="America/Los_Angeles" class="bg-gray-800">Pacific (PT)</option>
+          <option value="America/Anchorage" class="bg-gray-800">Alaska (AKT)</option>
+          <option value="Pacific/Honolulu" class="bg-gray-800">Hawaii (HT)</option>
+          <option value="Europe/London" class="bg-gray-800">GMT/BST</option>
+          <option value="Europe/Berlin" class="bg-gray-800">CET</option>
+          <option value="Asia/Tokyo" class="bg-gray-800">JST</option>
+        </select>
+      </div>
+    </div>
+    
+    <div class="flex gap-3">
+      <button @click="onboardStep=1" class="glass rounded-2xl py-3 px-6 font-medium">Back</button>
+      <button @click="profile.role && profile.name && profile.age ? onboardStep=3 : null" 
+              :class="profile.role && profile.name && profile.age ? 'btn-primary' : 'opacity-40 bg-gray-700'"
+              class="flex-1 py-3 rounded-2xl font-semibold">Next →</button>
+    </div>
+  </div>
+
+  <!-- Step 3: Chronotype Quiz -->
+  <div x-show="onboardStep===3" class="fade-in pt-6">
+    <p class="text-xs text-purple-300 mb-1">Step 2 of 4</p>
+    <h2 class="text-xl font-bold mb-1">Chronotype Check 🦉🐦</h2>
+    <p class="text-gray-400 text-sm mb-6">Answer honestly for best results—no right or wrong!</p>
+    
+    <div class="space-y-5 mb-6">
+      <template x-for="(q,i) in chronoQuestions" :key="i">
+        <div class="glass rounded-2xl p-4">
+          <p class="text-sm font-medium mb-3" x-text="q.text"></p>
+          <div class="space-y-2">
+            <template x-for="(opt,j) in q.options" :key="j">
+              <button @click="chronoAnswers[i]=opt.score" 
+                      :class="chronoAnswers[i]===opt.score ? 'border-purple-500 bg-purple-500/20' : 'border-transparent'"
+                      class="w-full glass rounded-xl p-3 text-left text-sm border-2 transition-all min-h-[44px]"
+                      x-text="opt.label">
+              </button>
+            </template>
+          </div>
+        </div>
+      </template>
+    </div>
+    
+    <div class="flex gap-3">
+      <button @click="onboardStep=2" class="glass rounded-2xl py-3 px-6 font-medium">Back</button>
+      <button @click="chronoAnswers.filter(a=>a!==null).length===chronoQuestions.length ? onboardStep=4 : null"
+              :class="chronoAnswers.filter(a=>a!==null).length===chronoQuestions.length ? 'btn-primary' : 'opacity-40 bg-gray-700'"
+              class="flex-1 py-3 rounded-2xl font-semibold">Next →</button>
+    </div>
+  </div>
+
+  <!-- Step 4: Schedule & Sleep Log -->
+  <div x-show="onboardStep===4" class="fade-in pt-6">
+    <p class="text-xs text-purple-300 mb-1">Step 3 of 4</p>
+    <h2 class="text-xl font-bold mb-1">Your Schedule 📅</h2>
+    <p class="text-gray-400 text-sm mb-6">Tell us about your typical week.</p>
+    
+    <div class="space-y-4 mb-6">
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">School Start Time ⏰</label>
+        <input x-model="profile.schoolStart" type="time" 
+               class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Typical Bedtime (school nights) 🛏️</label>
+        <input x-model="profile.typicalBedtime" type="time" 
+               class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Typical Wake Time (school days) ⏰</label>
+        <input x-model="profile.typicalWake" type="time" 
+               class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Weekend Bedtime 🎮</label>
+        <input x-model="profile.weekendBedtime" type="time" 
+               class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Weekend Wake Time 😴</label>
+        <input x-model="profile.weekendWake" type="time" 
+               class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">After-school Activities End Time 🏃</label>
+        <input x-model="profile.activitiesEnd" type="time" 
+               class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Screen-off Time Goal 📱❌</label>
+        <input x-model="profile.screenOff" type="time" 
+               class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+    </div>
+    
+    <div class="flex gap-3">
+      <button @click="onboardStep=3" class="glass rounded-2xl py-3 px-6 font-medium">Back</button>
+      <button @click="completeOnboarding()" 
+              class="btn-accent flex-1 py-3 rounded-2xl font-semibold">
+        <span x-show="!loading">Analyze My Rhythm ✨</span>
+        <span x-show="loading" class="flex items-center justify-center gap-2"><span class="loader"></span> Analyzing...</span>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- MAIN APP TABS -->
+<div x-show="onboarded" class="pt-4">
+
+  <!-- Dashboard Tab -->
+  <div x-show="currentTab==='dashboard'" class="fade-in space-y-4">
+    <div class="text-center mb-2">
+      <p class="text-gray-400 text-sm">Good <span x-text="getGreeting()"></span>, <span class="text-purple-300 font-semibold" x-text="profile.name"></span> 👋</p>
+    </div>
+    
+    <!-- Circadian Phase Visual -->
+    <div class="glass rounded-3xl p-6 text-center">
+      <h3 class="text-sm font-semibold text-gray-300 mb-4">Your Circadian Phase 🌀</h3>
+      <div class="phase-ring mx-auto mb-4 flex items-center justify-center">
+        <div class="relative z-10 text-center">
+          <p class="text-3xl font-bold" x-text="results.chronotype?.emoji || '🦉'"></p>
+          <p class="text-xs text-gray-300 mt-1" x-text="results.chronotype?.label || 'Night Owl'"></p>
+        </div>
+      </div>
+      <p class="text-xs text-gray-400">Estimated DLMO: <span class="text-purple-300 font-semibold" x-text="results.dlmo || '--:--'"></span></p>
+      <p class="text-xs text-gray-400 mt-1">Phase delay: <span class="text-pink-300 font-semibold" x-text="results.phaseDelay || '0'"></span> hrs from ideal</p>
+    </div>
+
+    <!-- Sleep Score -->
+    <div class="glass rounded-3xl p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-semibold text-gray-300">Sleep Health Score</h3>
+        <span class="text-2xl font-bold" :class="(results.sleepScore||0)>=70?'text-green-400':(results.sleepScore||0)>=50?'text-yellow-400':'text-red-400'" x-text="(results.sleepScore||0)+'/100'"></span>
+      </div>
+      <div class="w-full bg-gray-700 rounded-full h-3 mb-2">
+        <div class="h-3 rounded-full sleep-bar" 
+             :class="(results.sleepScore||0)>=70?'bg-green-500':(results.sleepScore||0)>=50?'bg-yellow-500':'bg-red-500'"
+             :style="'width:'+Math.min(100,(results.sleepScore||0))+'%'"></div>
+      </div>
+      <p class="text-xs text-gray-400" x-text="results.sleepScoreMsg || 'Complete onboarding to see your score.'"></p>
+    </div>
+
+    <!-- Today's Schedule -->
+    <div class="glass rounded-3xl p-5">
+      <h3 class="text-sm font-semibold text-gray-300 mb-3">Today's Recommended Schedule ⏱️</h3>
+      <div class="space-y-3">
+        <template x-for="(item, idx) in (results.todaySchedule || [])" :key="idx">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl flex items-center justify-center text-lg" :style="'background:'+item.color">
+              <span x-text="item.icon"></span>
+            </div>
+            <div class="flex-1">
+              <p class="text-sm font-medium" x-text="item.label"></p>
+              <p class="text-xs text-gray-400" x-text="item.detail"></p>
+            </div>
+            <span class="text-sm font-semibold text-purple-300" x-text="item.time"></span>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <!-- Quick Actions -->
+    <div class="grid grid-cols-2 gap-3">
+      <button @click="currentTab='routine'" class="glass rounded-2xl p-4 text-center routine-card">
+        <span class="text-2xl block mb-1">📋</span>
+        <p class="text-xs font-medium">Bedtime Routine</p>
+      </button>
+      <button @click="currentTab='light'" class="glass rounded-2xl p-4 text-center routine-card">
+        <span class="text-2xl block mb-1">💡</span>
+        <p class="text-xs font-medium">Light Therapy</p>
+      </button>
+      <button @click="currentTab='log'" class="glass rounded-2xl p-4 text-center routine-card">
+        <span class="text-2xl block mb-1">📝</span>
+        <p class="text-xs font-medium">Log Sleep</p>
+      </button>
+      <button @click="currentTab='simulate'" class="glass rounded-2xl p-4 text-center routine-card">
+        <span class="text-2xl block mb-1">🔬</span>
+        <p class="text-xs font-medium">Simulate</p>
+      </button>
+    </div>
+  </div>
+
+  <!-- Sleep Log Tab -->
+  <div x-show="currentTab==='log'" class="fade-in space-y-4">
+    <h2 class="text-lg font-bold">Sleep Log 📝</h2>
+    <p class="text-sm text-gray-400">Track your sleep to improve predictions over time.</p>
+    
+    <div class="glass rounded-3xl p-5 space-y-4">
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Date</label>
+        <input x-model="newLog.date" type="date" class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Bedtime 🛏️</label>
+        <input x-model="newLog.bedtime" type="time" class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Wake Time ⏰</label>
+        <input x-model="newLog.wake" type="time" class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Sleep Quality (1-10) ⭐</label>
+        <input x-model.number="newLog.quality" type="range" min="1" max="10" step="1">
+        <div class="flex justify-between text-xs text-gray-500 mt-1">
+          <span>😫 Poor</span>
+          <span class="text-purple-300 font-bold" x-text="newLog.quality"></span>
+          <span>😊 Great</span>
+        </div>
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Morning alertness (1-10) ☀️</label>
+        <input x-model.number="newLog.alertness" type="range" min="1" max="10" step="1">
+        <div class="flex justify-between text-xs text-gray-500 mt-1">
+          <span>😴 Foggy</span>
+          <span class="text-purple-300 font-bold" x-text="newLog.alertness"></span>
+          <span>⚡ Alert</span>
+        </div>
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-1 block">Screen time before bed (minutes)</label>
+        <input x-model.number="newLog.screenTime" type="number" min="0" placeholder="30" 
+               class="w-full glass rounded-xl px-4 py-3 text-white placeholder-gray-500 outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <button @click="addSleepLog()" class="btn-primary w-full py-3 rounded-2xl font-semibold">
+        Save Log Entry ✅
+      </button>
+    </div>
+
+    <!-- Recent logs -->
+    <div x-show="sleepLogs.length>0">
+      <h3 class="text-sm font-semibold text-gray-300 mb-3">Recent Entries</h3>
+      <div class="space-y-2">
+        <template x-for="(log,i) in sleepLogs.slice(-7).reverse()" :key="i">
+          <div class="glass rounded-xl p-3 flex items-center justify-between">
+            <div>
+              <p class="text-sm font-medium" x-text="log.date"></p>
+              <p class="text-xs text-gray-400" x-text="log.bedtime+' → '+log.wake"></p>
+            </div>
+            <div class="text-right">
+              <p class="text-sm" x-text="calcSleepDuration(log.bedtime,log.wake)+'h'"></p>
+              <p class="text-xs text-gray-400">Quality: <span x-text="log.quality"></span>/10</p>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <!-- Sleep Chart -->
+    <div x-show="sleepLogs.length>=3" class="glass rounded-3xl p-5">
+      <h3 class="text-sm font-semibold text-gray-300 mb-3">Sleep Duration Trend 📈</h3>
+      <canvas id="sleepChart" height="200"></canvas>
+    </div>
+  </div>
+
+  <!-- Light Therapy Tab -->
+  <div x-show="currentTab==='light'" class="fade-in space-y-4">
+    <h2 class="text-lg font-bold">Light Therapy Schedule 💡</h2>
+    <p class="text-sm text-gray-400">Strategic light exposure shifts your circadian clock. Follow these personalized windows.</p>
+    
+    <div class="glass rounded-3xl p-5" :class="results.lightTherapy ? '' : 'opacity-50'">
+      <template x-if="results.lightTherapy">
+        <div class="space-y-4">
+          <!-- Morning Light -->
+          <div class="glass rounded-2xl p-4">
+            <div class="flex items-center gap-3 mb-2">
+              <span class="text-3xl">🌅</span>
+              <div>
+                <p class="font-semibold">Morning Bright Light</p>
+                <p class="text-xs text-gray-400">Advance your clock & boost alertness</p>
+              </div>
+            </div>
+            <div class="bg-yellow-500/10 rounded-xl p-3 mt-2">
+              <p class="text-sm"><span class="font-bold text-yellow-300" x-text="results.lightTherapy.morningStart"></span> – <span class="font-bold text-yellow-300" x-text="results.lightTherapy.morningEnd"></span></p>
+              <p class="text-xs text-gray-400 mt-1" x-text="results.lightTherapy.morningTip"></p>
+            </div>
+          </div>
+          
+          <!-- Evening Dim -->
+          <div class="glass rounded-2xl p-4">
+            <div class="flex items-center gap-3 mb-2">
+              <span class="text-3xl">🌑</span>
+              <div>
+                <p class="font-semibold">Evening Light Avoidance</p>
+                <p class="text-xs text-gray-400">Protect melatonin onset</p>
+              </div>
+            </div>
+            <div class="bg-purple-500/10 rounded-xl p-3 mt-2">
+              <p class="text-sm">Dim lights after <span class="font-bold text-purple-300" x-text="results.lightTherapy.dimAfter"></span></p>
+              <p class="text-xs text-gray-400 mt-1" x-text="results.lightTherapy.eveningTip"></p>
+            </div>
+          </div>
+
+          <!-- Blue light filter -->
+          <div class="glass rounded-2xl p-4">
+            <div class="flex items-center gap-3 mb-2">
+              <span class="text-3xl">📱</span>
+              <div>
+                <p class="font-semibold">Screen Filter / Blue Blockers</p>
+                <p class="text-xs text-gray-400">Enable warm display</p>
+              </div>
+            </div>
+            <div class="bg-orange-500/10 rounded-xl p-3 mt-2">
+              <p class="text-sm">Activate at <span class="font-bold text-orange-300" x-text="results.lightTherapy.blueBlocker"></span></p>
+              <p class="text-xs text-gray-400 mt-1" x-text="results.lightTherapy.screenTip"></p>
+            </div>
+          </div>
+        </div>
+      </template>
+      <template x-if="!results.lightTherapy">
+        <p class="text-center text-gray-400 py-8">Complete onboarding to see your light therapy plan.</p>
+      </template>
+    </div>
+  </div>
+
+  <!-- Routine Tab -->
+  <div x-show="currentTab==='routine'" class="fade-in space-y-4">
+    <h2 class="text-lg font-bold">Bedtime Routine 📋</h2>
+    <p class="text-sm text-gray-400">A personalized wind-down routine for your chronotype.</p>
+    
+    <template x-if="results.routine && results.routine.length > 0">
+      <div class="space-y-3">
+        <template x-for="(step, idx) in results.routine" :key="idx">
+          <div class="glass rounded-2xl p-4 routine-card">
+            <div class="flex items-start gap-3">
+              <div class="w-8 h-8 rounded-full bg-purple-500/30 flex items-center justify-center text-sm font-bold flex-shrink-0" x-text="idx+1"></div>
+              <div class="flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="text-lg" x-text="step.icon"></span>
+                  <p class="font-semibold text-sm" x-text="step.title"></p>
+                </div>
+                <p class="text-xs text-gray-400 mt-1" x-text="step.description"></p>
+                <p class="text-xs text-purple-300 mt-1" x-text="step.time"></p>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+    </template>
+    <template x-if="!results.routine || results.routine.length === 0">
+      <div class="glass rounded-3xl p-8 text-center">
+        <p class="text-gray-400">Complete onboarding to generate your routine.</p>
+      </div>
+    </template>
+
+    <button @click="regenerateRoutine()" class="btn-primary w-full py-3 rounded-2xl font-semibold">
+      <span x-show="!loading">🔄 Regenerate Routine</span>
+      <span x-show="loading" class="flex items-center justify-center gap-2"><span class="loader"></span></span>
+    </button>
+  </div>
+
+  <!-- Simulator Tab -->
+  <div x-show="currentTab==='simulate'" class="fade-in space-y-4">
+    <h2 class="text-lg font-bold">School Start-Time Simulator 🔬</h2>
+    <p class="text-sm text-gray-400">Model how different school start times affect teen sleep health across a student population.</p>
+    
+    <div class="glass rounded-3xl p-5 space-y-4">
+      <div>
+        <label class="text-sm text-gray-300 mb-2 block">Current School Start Time</label>
+        <input x-model="simConfig.currentStart" type="time" class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-2 block">Proposed New Start Time</label>
+        <input x-model="simConfig.proposedStart" type="time" class="w-full glass rounded-xl px-4 py-3 text-white outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-2 block">Student Population Size</label>
+        <input x-model.number="simConfig.population" type="number" min="50" max="5000" placeholder="500" 
+               class="w-full glass rounded-xl px-4 py-3 text-white placeholder-gray-500 outline-none focus:ring-2 ring-purple-500">
+      </div>
+      <div>
+        <label class="text-sm text-gray-300 mb-2 block">Average Commute (minutes)</label>
+        <input x-model.number="simConfig.commute" type="number" min="5" max="120" placeholder="25" 
+               class="w-full glass rounded-xl px-4 py-3 text-white placeholder-gray-500 outline-none focus:ring-2 ring-purple-500">
+      </div>
+      
+      <button @click="runSimulation()" class="btn-accent w-full py-3 rounded-2xl font-semibold">
+        <span x-show="!loading">Run Simulation 🚀</span>
+        <span x-show="loading" class="flex items-center justify-center gap-2"><span class="loader"></span> Simulating...</span>
+      </button>
+    </div>
+
+    <!-- Simulation Results -->
+    <template x-if="simResults">
+      <div class="space-y-4 fade-in">
+        <div class="glass rounded-3xl p-5">
+          <h3 class="text-sm font-semibold text-gray-300 mb-4">Simulation Results 📊</h3>
+          
+          <div class="grid grid-cols-2 gap-3 mb-4">
+            <div class="glass rounded-xl p-3 text-center">
+              <p class="text-xs text-gray-400">Avg Sleep Change</p>
+              <p class="text-xl font-bold text-green-400" x-text="'+'+simResults.avgSleepGain+' min'"></p>
+            </div>
+            <div class="glass rounded-xl p-3 text-center">
+              <p class="text-xs text-gray-400">Students Meeting 8h+</p>
+              <p class="text-xl font-bold text-purple-300" x-text="simResults.meetingRecommendation+'%'"></p>
+            </div>
+            <div class="glass rounded-xl p-3 text-center">
+              <p class="text-xs text-gray-400">Tardiness Reduction</p>
+              <p class="text-xl font-bold text-blue-300" x-text="simResults.tardinessReduction+'%'"></p>
+            </div>
+            <div class="glass rounded-xl p-3 text-center">
+              <p class="text-xs text-gray-400">Alertness Improvement</p>
+              <p class="text-xl font-bold text-yellow-300" x-text="simResults.alertnessImprovement+'%'"></p>
+            </div>
+          </div>
+          
+          <div class="bg-green-500/10 rounded-xl p-3 mb-3">
+            <p class="text-xs text-green-300 font-medium">Key Finding</p>
+            <p class="text-sm mt-1" x-text="simResults.keyFinding"></p>
+          </div>
+          
+          <div class="bg-purple-500/10 rounded-xl p-3">
+            <p class="text-xs text-purple-300 font-medium">Policy Recommendation</p>
+            <p class="text-sm mt-1" x-text="simResults.policyRecommendation"></p>
+          </div>
+        </div>
+
+        <div class="glass rounded-3xl p-5">
+          <h3 class="text-sm font-semibold text-gray-300 mb-3">Impact Distribution 📈</h3>
+          <canvas id="simChart" height="200"></canvas>
+        </div>
+
+        <button @click="exportReport()" class="glass w-full py-3 rounded-2xl font-medium text-purple-300 border border-purple-500/30">
+          📄 Export Policy Report
+        </button>
+      </div>
+    </template>
+  </div>
+
+  <!-- Nudges Tab -->
+  <div x-show="currentTab==='nudges'" class="fade-in space-y-4">
+    <h2 class="text-lg font-bold">Smart Nudges 🔔</h2>
+    <p class="text-sm text-gray-400">Context-aware reminders that respect your social life.</p>
+    
+    <template x-if="results.nudges && results.nudges.length > 0">
+      <div class="space-y-3">
+        <template x-for="(nudge, idx) in results.nudges" :key="idx">
+          <div class="glass rounded-2xl p-4" :class="nudge.active ? 'border border-purple-500/30' : 'opacity-60'">
+            <div class="flex items-start justify-between">
+              <div class="flex items-start gap-3">
+                <span class="text-2xl" x-text="nudge.icon"></span>
+                <div>
+                  <p class="font-semibold text-sm" x-text="nudge.title"></p>
+                  <p class="text-xs text-gray-400 mt-1" x-text="nudge.message"></p>
+                  <p class="text-xs text-purple-300 mt-1" x-text="nudge.timing"></p>
+                </div>
+              </div>
+              <button @click="nudge.active=!nudge.active; saveData()" 
+                      :class="nudge.active ? 'bg-purple-500' : 'bg-gray-600'"
+                      class="w-12 h-7 rounded-full relative transition-all flex-shrink-0">
+                <div :class="nudge.active ? 'translate-x-5' : 'translate-x-1'"
+                     class="w-5 h-5 bg-white rounded-full absolute top-1 transition-transform"></div>
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </template>
+    <template x-if="!results.nudges || results.nudges.length === 0">
+      <div class="glass rounded-3xl p-8 text-center">
+        <p class="text-gray-400">Complete onboarding to get personalized nudges.</p>
+      </div>
+    </template>
+  </div>
+
+</div>
+</main>
+
+<!-- Toast Notification -->
+<div x-show="toast.show" x-transition 
+     class="fixed bottom-6 left-4 right-4 z-50 max-w-lg mx-auto">
+  <div class="glass-strong rounded-2xl p-4 flex items-center gap-3" :class="toast.type==='error'?'border-red-500/30 border':'border-green-500/30 border'">
+    <span class="text-xl" x-text="toast.type==='error'?'❌':'✅'"></span>
+    <p class="text-sm flex-1" x-text="toast.message"></p>
+  </div>
+</div>
+
+<script>
+// Global AI stats
+window.aiTotalInputTokens = 0;
+window.aiTotalOutputTokens = 0;
+window.aiTotalTime = 0;
+window.aiTotalCalls = 0;
+window.aiAliasTimes = {};
+
+async function callAI(alias, prompt, retries = 3) {
+  const start = Date.now();
+  for (let attempt = 0; attempt < retries; attempt++) {
+    try {
+      const res = await fetch('https://16504442930.work/run_prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alias, params: { prompt } })
+      });
+      if (!res.ok) {
+        if (attempt === retries - 1) {
+          const errText = await res.text();
+          // Try to get a friendly error message from AI
+          try {
+            const friendlyRes = await fetch('https://16504442930.work/run_prompt', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                alias: 'genericAI',
+                params: {
+                  prompt: `Reformat this API error into a user-friendly message that empowers the user to fix it. Include the full error. Error: ${errText}. Return JSON with key "friendlyError" as a string.`
+                }
+              })
+            });
+            const friendlyData = await friendlyRes.json();
+            throw new Error(friendlyData.friendlyError || errText);
+          } catch(e2) {
+            throw new Error(`API Error: ${errText}`);
+          }
+        }
+        await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+        continue;
+      }
+      const data = await res.json();
+      const elapsed = Date.now() - start;
+      window.aiTotalCalls++;
+      window.aiTotalTime += elapsed;
+      window.aiAliasTimes[alias] = (window.aiAliasTimes[alias] || 0) + elapsed;
+      if (data.usage) {
+        window.aiTotalInputTokens += data.usage.input_tokens || data.usage.prompt_tokens || 0;
+        window.aiTotalOutputTokens += data.usage.output_tokens || data.usage.completion_tokens || 0;
+      }
+      return data;
+    } catch (err) {
+      if (attempt === retries - 1) throw err;
+      await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+    }
+  }
+}
+
+function app() {
+  return {
+    loading: false,
+    loadingMsg: 'Analyzing your circadian rhythm...',
+    onboarded: false,
+    onboardStep: 1,
+    currentTab: 'dashboard',
+    showStats: false,
+    toast: { show: false, message: '', type: 'success' },
+    
+    tabs: [
+      { id: 'dashboard', icon: '🏠', label: 'Home' },
+      { id: 'log', icon: '📝', label: 'Sleep Log' },
+      { id: 'light', icon: '💡', label: 'Light Rx' },
+      { id: 'routine', icon: '📋', label: 'Routine' },
+      { id: 'nudges', icon: '🔔', label: 'Nudges' },
+      { id: 'simulate', icon: '🔬', label: 'Simulate' },
+    ],
+    
+    profile: {
+      role: '',
+      name: '',
+      age: null,
+      timezone: 'America/New_York',
+      schoolStart: '07:30',
+      typicalBedtime: '23:30',
+      typicalWake: '06:30',
+      weekendBedtime: '01:00',
+      weekendWake: '10:00',
+      activitiesEnd: '17:00',
+      screenOff: '22:00',
+    },
+    
+    chronoQuestions: [
+      {
+        text: "If you had no obligations, what time would you naturally fall asleep?",
+        options: [
+          { label: "Before 10 PM", score: 1 },
+          { label: "10 PM - 11 PM", score: 2 },
+          { label: "11 PM - 12 AM", score: 3 },
+          { label: "12 AM - 1 AM", score: 4 },
+          { label: "After 1 AM", score: 5 },
+        ]
+      },
+      {
+        text: "When do you feel most alert and focused?",
+        options: [
+          { label: "Early morning (6-9 AM)", score: 1 },
+          { label: "Mid-morning (9-11 AM)", score: 2 },
+          { label: "Afternoon (12-3 PM)", score: 3 },
+          { label: "Evening (6-9 PM)", score: 4 },
+          { label: "Late night (after 9 PM)", score: 5 },
+        ]
+      },
+      {
+        text: "On weekends, when do you naturally wake up without an alarm?",
+        options: [
+          { label: "Before 7 AM", score: 1 },
+          { label: "7-8:30 AM", score: 2 },
+          { label: "8:30-10 AM", score: 3 },
+          { label: "10-11:30 AM", score: 4 },
+          { label: "After 11:30 AM", score: 5 },
+        ]
+      },
+      {
+        text: "How hard is it to wake up for school?",
+        options: [
+          { label: "Easy, I'm a natural early bird", score: 1 },
+          { label: "Slightly difficult", score: 2 },
+          { label: "Moderate struggle", score: 3 },
+          { label: "Very hard, need multiple alarms", score: 4 },
+          { label: "Nearly impossible, always groggy", score: 5 },
+        ]
+      },
+      {
+        text: "How sleepy do you feel during morning classes?",
+        options: [
+          { label: "Wide awake", score: 1 },
+          { label: "Slightly tired", score: 2 },
+          { label: "Moderately sleepy", score: 3 },
+          { label: "Very sleepy", score: 4 },
+          { label: "Can barely stay awake", score: 5 },
+        ]
+      },
+    ],
+    chronoAnswers: [null, null, null, null, null],
+    
+    results: {},
+    sleepLogs: [],
+    newLog: { date: new Date().toISOString().split('T')[0], bedtime: '23:00', wake: '06:30', quality: 5, alertness: 5, screenTime: 30 },
+    
+    simConfig: {
+      currentStart: '07:30',
+      proposedStart: '08:30',
+      population: 500,
+      commute: 25,
+    },
+    simResults: null,
+    sleepChartInstance: null,
+    simChartInstance: null,
+
+    get aiStats() {
+      return {
+        totalCalls: window.aiTotalCalls,
+        totalInputTokens: window.aiTotalInputTokens,
+        totalOutputTokens: window.aiTotalOutputTokens,
+        totalTime: window.aiTotalTime,
+        aliasTimes: window.aiAliasTimes,
+      };
+    },
+    
+    init() {
+      const saved = localStorage.getItem('circasync_data');
+      if (saved) {
+        try {
+          const data = JSON.parse(saved);
+          if (data.profile) this.profile = { ...this.profile, ...data.profile };
+          if (data.results) this.results = data.results;
+          if (data.sleepLogs) this.sleepLogs = data.sleepLogs;
+          if (data.onboarded) this.onboarded = true;
+          if (data.simConfig) this.simConfig = { ...this.simConfig, ...data.simConfig };
+        } catch(e) {}
+      }
+      
+      this.$watch('currentTab', (val) => {
+        if (val === 'log' && this.sleepLogs.length >= 3) {
+          this.$nextTick(() => this.renderSleepChart());
+        }
+      });
+    },
+    
+    saveData() {
+      localStorage.setItem('circasync_data', JSON.stringify({
+        profile: this.profile,
+        results: this.results,
+        sleepLogs: this.sleepLogs,
+        onboarded: this.onboarded,
+        simConfig: this.simConfig,
+      }));
+    },
+    
+    showToast(message, type = 'success') {
+      this.toast = { show: true, message, type };
+      setTimeout(() => this.toast.show = false, 3000);
+    },
+    
+    getGreeting() {
+      const h = new Date().getHours();
+      if (h < 12) return 'morning';
+      if (h < 17) return 'afternoon';
+      return 'evening';
+    },
+    
+    calcSleepDuration(bedtime, wake) {
+      const [bh, bm] = bedtime.split(':').map(Number);
+      const [wh, wm] = wake.split(':').map(Number);
+      let bedMin = bh * 60 + bm;
+      let wakeMin = wh * 60 + wm;
+      if (wakeMin <= bedMin) wakeMin += 1440;
+      return ((wakeMin - bedMin) / 60).toFixed(1);
+    },
+    
+    async completeOnboarding() {
+      this.loading = true;
+      this.loadingMsg = 'Modeling your circadian phase...';
+      
+      const chronoScore = this.chronoAnswers.reduce((a, b) => a + b, 0);
+      const sleepDuration = this.calcSleepDuration(this.profile.typicalBedtime, this.profile.typicalWake);
+      const weekendDuration = this.calcSleepDuration(this.profile.weekendBedtime, this.profile.weekendWake);
+      const socialJetlag = Math.abs(
+        this.timeToMinutes(this.profile.weekendBedtime) - this.timeToMinutes(this.profile.typicalBedtime)
+      ) / 60;
+      
+      const prompt = `You are a chronobiologist and sleep scientist. Analyze this teen's circadian profile and provide personalized recommendations.
+
+PROFILE:
+- Role: ${this.profile.role}
+- Name: ${this.profile.name}
+- Age: ${this.profile.age}
+- Chronotype Score: ${chronoScore}/25 (higher = more evening type, lower = more morning type)
+- School Start: ${this.profile.schoolStart}
+- Typical Bedtime: ${this.profile.typicalBedtime}
+- Wake Time: ${this.profile.typicalWake}
+- Weekend Bedtime: ${this.profile.weekendBedtime}
+- Weekend Wake: ${this.profile.weekendWake}
+- Sleep Duration (school nights): ${sleepDuration}h
+- Weekend Duration: ${weekendDuration}h
+- Social Jetlag: ~${socialJetlag.toFixed(1)}h
+- Activities End: ${this.profile.activitiesEnd}
+- Screen-off Goal: ${this.profile.screenOff}
+- Timezone: ${this.profile.timezone}
+
+Based on circadian phase response curve science and adolescent sleep research (AAP recommends 8-10h for teens), return EXACTLY this JSON structure:
+
+{
+  "chronotype": {
+    "label": string (one of: "Strong Morning Lark", "Mild Morning Type", "Intermediate", "Mild Night Owl", "Strong Night Owl"),
+    "emoji": string (single emoji representing the chronotype),
+    "description": string (2-3 sentence friendly explanation)
+  },
+  "dlmo": string (estimated dim-light melatonin onset time in HH:MM format),
+  "phaseDelay": string (number as string, hours their circadian phase is delayed from ideal for their school schedule),
+  "sleepScore": number (0-100, based on duration, timing, social jetlag, and chronotype alignment),
+  "sleepScoreMsg": string (brief friendly explanation of the score),
+  "recommendedBedtime": string (HH:MM format),
+  "recommendedWake": string (HH:MM format),
+  "optimalAlarm": string (HH:MM format, timed to light sleep phase),
+  "todaySchedule": [
+    {
+      "time": string (HH:MM format),
+      "label": string (activity name),
+      "detail": string (brief description),
+      "icon": string (single emoji),
+      "color": string (CSS rgba color for background)
+    }
+  ] (array of 6-8 scheduled items from morning light to bedtime, in chronological order),
+  "lightTherapy": {
+    "morningStart": string (HH:MM),
+    "morningEnd": string (HH:MM),
+    "morningTip": string (practical tip about light source and duration),
+    "dimAfter": string (HH:MM),
+    "eveningTip": string (tip about dimming environment),
+    "blueBlocker": string (HH:MM when to activate),
+    "screenTip": string (practical screen management tip)
+  },
+  "routine": [
+    {
+      "icon": string (single emoji),
+      "title": string (activity name),
+      "description": string (detailed instruction),
+      "time": string (e.g. "9:30 PM - 9:40 PM")
+    }
+  ] (array of 6-8 bedtime routine steps, tailored to a teen, fun and realistic),
+  "nudges": [
+    {
+      "icon": string (single emoji),
+      "title": string (nudge name),
+      "message": string (friendly motivational message),
+      "timing": string (when this nudge triggers),
+      "active": boolean (true)
+    }
+  ] (array of 5-7 smart nudges that respect social and extracurricular life),
+  "weeklyGoal": string (one achievable sleep goal for this week),
+  "scienceFact": string (one interesting circadian science fact for teens)
+}
+
+Be specific with times. Make the routine fun and teen-friendly. Consider their extracurricular schedule. All times should be realistic for their constraints.`;
+
+      try {
+        const data = await callAI('genericAI', prompt);
+        this.results = data;
+        this.onboarded = true;
+        this.currentTab = 'dashboard';
+        this.saveData();
+        this.showToast('Your circadian profile is ready! 🌙');
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+    
+    timeToMinutes(timeStr) {
+      if (!timeStr) return 0;
+      const [h, m] = timeStr.split(':').map(Number);
+      return h * 60 + m;
+    },
+    
+    addSleepLog() {
+      if (!this.newLog.date || !this.newLog.bedtime || !this.newLog.wake) {
+        this.showToast('Please fill in all fields.', 'error');
+        return;
+      }
+      this.sleepLogs.push({ ...this.newLog });
+      this.saveData();
+      this.showToast('Sleep log saved! 📝');
+      this.newLog = { 
+        date: new Date().toISOString().split('T')[0], 
+        bedtime: '23:00', wake: '06:30', quality: 5, alertness: 5, screenTime: 30 
+      };
+      if (this.sleepLogs.length >= 3) {
+        this.$nextTick(() => this.renderSleepChart());
+      }
+    },
+    
+    renderSleepChart() {
+      const canvas = document.getElementById('sleepChart');
+      if (!canvas) return;
+      if (this.sleepChartInstance) this.sleepChartInstance.destroy();
+      
+      const recent = this.sleepLogs.slice(-14);
+      const labels = recent.map(l => l.date.slice(5));
+      const durations = recent.map(l => parseFloat(this.calcSleepDuration(l.bedtime, l.wake)));
+      const qualities = recent.map(l => l.quality);
+      
+      this.sleepChartInstance = new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Sleep (hrs)',
+              data: durations,
+              borderColor: '#A29BFE',
+              backgroundColor: 'rgba(162,155,254,0.1)',
+              fill: true,
+              tension: 0.4,
+              pointBackgroundColor: '#A29BFE',
+            },
+            {
+              label: 'Quality (/10)',
+              data: qualities,
+              borderColor: '#FD79A8',
+              backgroundColor: 'transparent',
+              tension: 0.4,
+              pointBackgroundColor: '#FD79A8',
+              borderDash: [5, 5],
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { labels: { color: '#999', font: { size: 11 } } },
+            annotation: {
+              annotations: {
+                line1: {
+                  type: 'line',
+                  yMin: 8,
+                  yMax: 8,
+                  borderColor: 'rgba(0,184,148,0.5)',
+                  borderWidth: 2,
+                  borderDash: [6, 6],
+                }
+              }
+            }
+          },
+          scales: {
+            x: { ticks: { color: '#666', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.05)' } },
+            y: { ticks: { color: '#666', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.05)' }, min: 0, max: 12 }
+          }
+        }
+      });
+    },
+    
+    async regenerateRoutine() {
+      this.loading = true;
+      this.loadingMsg = 'Creating a fresh routine...';
+      
+      const prompt = `You are a sleep coach for teens. Create a new personalized bedtime routine for ${this.profile.name}, age ${this.profile.age}.
+Their recommended bedtime is around ${this.results.recommendedBedtime || '22:30'}.
+Their activities end at ${this.profile.activitiesEnd}. They are a ${this.results.chronotype?.label || 'teen'}.
+Screen-off goal: ${this.profile.screenOff}.
+
+Return EXACTLY this JSON:
+{
+  "routine": [
+    {
+      "icon": string (single emoji),
+      "title": string (activity name, fun and teen-appropriate),
+      "description": string (detailed practical instruction, 1-2 sentences),
+      "time": string (time range like "9:15 PM - 9:25 PM")
+    }
+  ] (array of exactly 7 steps, from start of wind-down to lights-out, in chronological order. Include things like: journaling, stretching, breathing, reading, dimming lights, hygiene, gratitude. Make it realistic and enjoyable for a teen.)
+}`;
+
+      try {
+        const data = await callAI('genericAI', prompt);
+        if (data.routine) {
+          this.results.routine = data.routine;
+          this.saveData();
+          this.showToast('New routine generated! 📋');
+        }
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+    
+    async runSimulation() {
+      this.loading = true;
+      this.loadingMsg = 'Running population simulation...';
+      
+      const prompt = `You are an education policy analyst and sleep scientist. Simulate the impact of changing a school start time on student sleep health.
+
+SIMULATION PARAMETERS:
+- Current start time: ${this.simConfig.currentStart}
+- Proposed start time: ${this.simConfig.proposedStart}
+- Student population: ${this.simConfig.population}
+- Average commute: ${this.simConfig.commute} minutes
+- Assume typical US high school adolescent chronotype distribution (most teens are moderate-to-strong evening types)
+- Use research from AAP, CDC, and RAND Corporation on school start times
+
+Calculate realistic projections based on published research (e.g., Dunster et al. 2018 Seattle study, RAND 2017 economic analysis).
+
+Return EXACTLY this JSON structure:
+{
+  "avgSleepGain": number (average additional minutes of sleep per student per night, realistic integer),
+  "meetingRecommendation": number (percentage of students now meeting 8+ hours, integer 0-100),
+  "tardinessReduction": number (percentage reduction in tardiness, integer 0-100),
+  "alertnessImprovement": number (percentage improvement in morning alertness, integer 0-100),
+  "keyFinding": string (one key research-backed finding, 2-3 sentences),
+  "policyRecommendation": string (specific actionable policy recommendation, 2-3 sentences),
+  "currentDistribution": {
+    "lessThan6h": number (percentage of students, integer),
+    "sixTo7h": number (percentage, integer),
+    "sevenTo8h": number (percentage, integer),
+    "eightTo9h": number (percentage, integer),
+    "nineToTenH": number (percentage, integer),
+    "moreThan10h": number (percentage, integer)
+  },
+  "proposedDistribution": {
+    "lessThan6h": number (percentage, integer),
+    "sixTo7h": number (percentage, integer),
+    "sevenTo8h": number (percentage, integer),
+    "eightTo9h": number (percentage, integer),
+    "nineToTenH": number (percentage, integer),
+    "moreThan10h": number (percentage, integer)
+  },
+  "economicImpact": string (estimated economic benefit per student per year, brief),
+  "implementationNotes": string (practical considerations for implementation, 2-3 sentences)
+}
+
+All distribution percentages should sum to 100. Be realistic and evidence-based.`;
+
+      try {
+        const data = await callAI('genericAI', prompt);
+        this.simResults = data;
+        this.saveData();
+        this.showToast('Simulation complete! 📊');
+        this.$nextTick(() => this.renderSimChart());
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+    
+    renderSimChart() {
+      const canvas = document.getElementById('simChart');
+      if (!canvas || !this.simResults) return;
+      if (this.simChartInstance) this.simChartInstance.destroy();
+      
+      const labels = ['<6h', '6-7h', '7-8h', '8-9h', '9-10h', '>10h'];
+      const current = this.simResults.currentDistribution;
+      const proposed = this.simResults.proposedDistribution;
+      
+      this.simChartInstance = new Chart(canvas.getContext('2d'), {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: `Current (${this.simConfig.currentStart})`,
+              data: [current.lessThan6h, current.sixTo7h, current.sevenTo8h, current.eightTo9h, current.nineToTenH, current.moreThan10h],
+              backgroundColor: 'rgba(253,121,168,0.6)',
+              borderColor: '#FD79A8',
+              borderWidth: 1,
+            },
+            {
+              label: `Proposed (${this.simConfig.proposedStart})`,
+              data: [proposed.lessThan6h, proposed.sixTo7h, proposed.sevenTo8h, proposed.eightTo9h, proposed.nineToTenH, proposed.moreThan10h],
+              backgroundColor: 'rgba(108,92,231,0.6)',
+              borderColor: '#6C5CE7',
+              borderWidth: 1,
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { labels: { color: '#999', font: { size: 11 } } }
+          },
+          scales: {
+            x: { ticks: { color: '#666', font: { size: 10 } }, grid: { color: 'rgba(255,255,255,0.05)' } },
+            y: { ticks: { color: '#666', font: { size: 10 }, callback: v => v + '%' }, grid: { color: 'rgba(255,255,255,0.05)' }, min: 0 }
+          }
+        }
+      });
+    },
+    
+    exportReport() {
+      if (!this.simResults) return;
+      const r = this.simResults;
+      const report = `
+==============================================
+SCHOOL START-TIME IMPACT REPORT
+Generated by CircaSync
+Date: ${new Date().toLocaleDateString()}
+==============================================
+
+SCENARIO:
+  Current Start Time: ${this.simConfig.currentStart}
+  Proposed Start Time: ${this.simConfig.proposedStart}
+  Student Population: ${this.simConfig.population}
+  Average Commute: ${this.simConfig.commute} minutes
+
+KEY METRICS:
+  Average Sleep Gain: +${r.avgSleepGain} minutes/night
+  Students Meeting 8h+ Recommendation: ${r.meetingRecommendation}%
+  Tardiness Reduction: ${r.tardinessReduction}%
+  Alertness Improvement: ${r.alertnessImprovement}%
+
+KEY FINDING:
+  ${r.keyFinding}
+
+POLICY RECOMMENDATION:
+  ${r.policyRecommendation}
+
+ECONOMIC IMPACT:
+  ${r.economicImpact}
+
+IMPLEMENTATION NOTES:
+  ${r.implementationNotes}
+
+SLEEP DISTRIBUTION (% of students):
+  Duration    | Current | Proposed
+  -----------|---------|--------
+  < 6 hours  |  ${r.currentDistribution.lessThan6h}%     |  ${r.proposedDistribution.lessThan6h}%
+  6-7 hours  |  ${r.currentDistribution.sixTo7h}%     |  ${r.proposedDistribution.sixTo7h}%
+  7-8 hours  |  ${r.currentDistribution.sevenTo8h}%     |  ${r.proposedDistribution.sevenTo8h}%
+  8-9 hours  |  ${r.currentDistribution.eightTo9h}%     |  ${r.proposedDistribution.eightTo9h}%
+  9-10 hours |  ${r.currentDistribution.nineToTenH}%     |  ${r.proposedDistribution.nineToTenH}%
+  > 10 hours |  ${r.currentDistribution.moreThan10h}%     |  ${r.proposedDistribution.moreThan10h}%
+
+==============================================
+Based on published research including AAP, CDC,
+RAND Corporation, and Dunster et al. (2018).
+==============================================`;
+
+      const blob = new Blob([report], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `CircaSync_Policy_Report_${new Date().toISOString().split('T')[0]}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+      this.showToast('Report downloaded! 📄');
+    },
+    
+    resetApp() {
+      if (confirm('Reset all data? This cannot be undone.')) {
+        localStorage.removeItem('circasync_data');
+        location.reload();
+      }
+    },
+  };
+}
+</script>
+</body>
+</html>
